@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, send_file
+from flask import Flask, request, jsonify, send_file, render_template
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
@@ -19,6 +19,9 @@ from email import encoders
 import os
 import subprocess
 import re
+
+# Import Wapiti integration module
+import wapiti_integration
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'vulnscan-secret-key-change-in-production'
@@ -691,6 +694,77 @@ def get_dashboard_stats():
         'critical_vulnerabilities': critical_vulns,
         'recent_scans': recent_scan_list
     }), 200
+
+# ========== WAPITI INTEGRATION ENDPOINTS ==========
+
+@app.route('/')
+def wapiti_ui():
+    """Serve Wapiti scanner UI"""
+    return render_template('index.html')
+
+@app.route('/scan/config', methods=['GET'])
+def get_scan_config():
+    """Get current scan configuration and authorization status"""
+    from scan_config import ENABLE_EXTERNAL_SCANNING, AUTHORIZED_DOMAINS
+    return jsonify({
+        "external_scanning_enabled": ENABLE_EXTERNAL_SCANNING,
+        "authorized_domains": AUTHORIZED_DOMAINS,
+        "localhost_always_allowed": True
+    }), 200
+
+@app.route('/scan', methods=['POST'])
+def start_wapiti_scan():
+    """
+    Start a new Wapiti scan
+    POST body: { "url": "<url>", "max_threads": int (opt), "delay": int (opt), "cookie": string (opt) }
+    Returns: { "job_id": "<uuid>" } with status 202
+    """
+    data = request.get_json()
+    
+    if not data:
+        return jsonify({"error": "Request body must be JSON"}), 400
+    
+    result, status_code = wapiti_integration.create_scan_job(data)
+    
+    if status_code == 202:
+        return jsonify({"job_id": result}), 202
+    else:
+        return jsonify({"error": result}), status_code
+
+@app.route('/scan/<job_id>', methods=['GET'])
+def get_wapiti_scan_status(job_id):
+    """
+    Get scan status by job ID
+    Returns: { "status": "queued|running|finished|error", "target": "...", ... }
+    """
+    result, status_code = wapiti_integration.get_job_status(job_id)
+    
+    if status_code == 200:
+        return jsonify(result), 200
+    else:
+        return jsonify({"error": "Job not found"}), 404
+
+@app.route('/scan/<job_id>/download', methods=['GET'])
+def download_wapiti_scan_result(job_id):
+    """
+    Download the raw Wapiti JSON result file
+    Returns: JSON file as attachment once scan is finished
+    """
+    result_path, status_code = wapiti_integration.get_job_result_file(job_id)
+    
+    if status_code == 200:
+        return send_file(
+            result_path,
+            as_attachment=True,
+            download_name=f"wapiti_scan_{job_id}.json",
+            mimetype="application/json"
+        )
+    elif status_code == 400:
+        return jsonify({"error": "Scan not finished yet"}), 400
+    else:
+        return jsonify({"error": "Result file not found"}), 404
+
+# ========== END WAPITI INTEGRATION ==========
 
 if __name__ == '__main__':
     socketio.run(app, debug=True, port=5000)

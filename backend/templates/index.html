@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Wapiti Local Scanner</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        min-height: 100vh;
+        padding: 20px;
+      }
+
+      .container {
+        max-width: 1200px;
+        margin: 0 auto;
+      }
+
+      .header {
+        text-align: center;
+        color: white;
+        margin-bottom: 30px;
+      }
+
+      .header h1 {
+        font-size: 2.5em;
+        margin-bottom: 10px;
+      }
+
+      .header p {
+        font-size: 1.1em;
+        opacity: 0.9;
+      }
+
+      .card {
+        background: white;
+        border-radius: 12px;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+        padding: 30px;
+        margin-bottom: 20px;
+      }
+
+      .form-group {
+        margin-bottom: 20px;
+      }
+
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 8px;
+        color: #333;
+      }
+
+      input[type="text"],
+      input[type="number"] {
+        width: 100%;
+        padding: 12px;
+        border: 2px solid #e0e0e0;
+        border-radius: 8px;
+        font-size: 1em;
+        transition: border-color 0.3s;
+      }
+
+      input[type="text"]:focus,
+      input[type="number"]:focus {
+        outline: none;
+        border-color: #667eea;
+      }
+
+      .options-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 15px;
+      }
+
+      button {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        border: none;
+        padding: 15px 30px;
+        font-size: 1.1em;
+        font-weight: 600;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: transform 0.2s, box-shadow 0.2s;
+        width: 100%;
+      }
+
+      button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .status-section {
+        display: none;
+      }
+
+      .status-section.active {
+        display: block;
+      }
+
+      .status-badge {
+        display: inline-block;
+        padding: 8px 16px;
+        border-radius: 20px;
+        font-weight: 600;
+        text-transform: uppercase;
+        font-size: 0.9em;
+      }
+
+      .status-queued {
+        background: #fff3cd;
+        color: #856404;
+      }
+
+      .status-running {
+        background: #cce5ff;
+        color: #004085;
+      }
+
+      .status-finished {
+        background: #d4edda;
+        color: #155724;
+      }
+
+      .status-error {
+        background: #f8d7da;
+        color: #721c24;
+      }
+
+      .results-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 20px;
+      }
+
+      .results-table th,
+      .results-table td {
+        padding: 12px;
+        text-align: left;
+        border-bottom: 1px solid #e0e0e0;
+      }
+
+      .results-table th {
+        background: #f8f9fa;
+        font-weight: 600;
+        color: #333;
+      }
+
+      .results-table tr:hover {
+        background: #f8f9fa;
+      }
+
+      .severity {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 12px;
+        font-size: 0.85em;
+        font-weight: 600;
+      }
+
+      .severity-high {
+        background: #f8d7da;
+        color: #721c24;
+      }
+
+      .severity-medium {
+        background: #fff3cd;
+        color: #856404;
+      }
+
+      .severity-low {
+        background: #d1ecf1;
+        color: #0c5460;
+      }
+
+      .severity-info {
+        background: #e2e3e5;
+        color: #383d41;
+      }
+
+      .download-btn {
+        background: #28a745;
+        padding: 10px 20px;
+        font-size: 1em;
+        margin-bottom: 20px;
+      }
+
+      .alert {
+        padding: 15px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+      }
+
+      .alert-warning {
+        background: #fff3cd;
+        color: #856404;
+        border: 1px solid #ffeeba;
+      }
+
+      .alert-info {
+        background: #d1ecf1;
+        color: #0c5460;
+        border: 1px solid #bee5eb;
+      }
+
+      .spinner {
+        border: 3px solid #f3f3f3;
+        border-top: 3px solid #667eea;
+        border-radius: 50%;
+        width: 30px;
+        height: 30px;
+        animation: spin 1s linear infinite;
+        display: inline-block;
+        margin-right: 10px;
+        vertical-align: middle;
+      }
+
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
+
+      .no-results {
+        text-align: center;
+        padding: 40px;
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>🔍 Wapiti Local Scanner</h1>
+        <p>Local web vulnerability scanning with Wapiti</p>
+      </div>
+
+      <div class="card">
+        <div class="alert alert-warning">
+          <strong>⚠️ Legal Notice:</strong> Unauthorized scanning is illegal.
+          <br />• ✅ Localhost testing (always allowed) <br />• ⚙️ External
+          sites (configure in scan_config.py) <br />• ⛔ Never scan without
+          written permission!
+        </div>
+
+        <form id="scanForm">
+          <div class="form-group">
+            <label for="url">Target URL *</label>
+            <input
+              type="text"
+              id="url"
+              name="url"
+              placeholder="http://localhost:3000 or https://yoursite.com"
+              required
+            />
+            <small style="color: #666; display: block; margin-top: 5px">
+              Enter any authorized URL. Configure external domains in
+              backend/scan_config.py
+            </small>
+          </div>
+
+          <div class="options-grid">
+            <div class="form-group">
+              <label for="max_threads">Parallel Tasks (1-10)</label>
+              <input
+                type="number"
+                id="max_threads"
+                name="max_threads"
+                value="4"
+                min="1"
+                max="10"
+                title="Number of parallel tasks for scanning"
+              />
+            </div>
+
+            <div class="form-group">
+              <label for="delay">Timeout (10-30 sec)</label>
+              <input
+                type="number"
+                id="delay"
+                name="delay"
+                value="10"
+                min="10"
+                max="30"
+                title="Request timeout in seconds"
+              />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="cookie">Cookie (optional)</label>
+            <input
+              type="text"
+              id="cookie"
+              name="cookie"
+              placeholder="session=abc123; auth=xyz"
+            />
+          </div>
+
+          <button type="submit" id="startBtn">🚀 Start Scan</button>
+        </form>
+      </div>
+
+      <div id="statusSection" class="card status-section">
+        <h2>Scan Status</h2>
+        <div id="statusContent">
+          <p>
+            <span class="status-badge status-queued" id="statusBadge"
+              >Queued</span
+            >
+          </p>
+          <p style="margin-top: 10px">
+            <strong>Target:</strong> <span id="targetUrl">-</span>
+          </p>
+          <p style="margin-top: 10px">
+            <strong>Job ID:</strong> <span id="jobId">-</span>
+          </p>
+          <div id="scanningIndicator" style="margin-top: 20px; display: none">
+            <div class="spinner"></div>
+            <span
+              >Scanning in progress... Polling for updates every 3
+              seconds.</span
+            >
+          </div>
+        </div>
+      </div>
+
+      <div id="resultsSection" class="card status-section">
+        <h2>Scan Results</h2>
+
+        <button
+          class="download-btn"
+          id="downloadBtn"
+          onclick="downloadResults()"
+        >
+          📥 Download Raw JSON
+        </button>
+
+        <div class="alert alert-info" id="vulnSummary">
+          <strong>Vulnerabilities Found:</strong> <span id="vulnCount">0</span>
+        </div>
+
+        <div id="vulnerabilitiesContainer">
+          <table class="results-table" id="resultsTable">
+            <thead>
+              <tr>
+                <th>Vulnerability</th>
+                <th>Severity</th>
+                <th>URL</th>
+                <th>Parameter</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="resultsBody"></tbody>
+          </table>
+        </div>
+
+        <div id="noResults" class="no-results" style="display: none">
+          <h3>✅ No vulnerabilities detected!</h3>
+          <p>The target appears to be secure based on Wapiti's tests.</p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let currentJobId = null;
+      let pollInterval = null;
+
+      const scanForm = document.getElementById("scanForm");
+      const startBtn = document.getElementById("startBtn");
+      const statusSection = document.getElementById("statusSection");
+      const resultsSection = document.getElementById("resultsSection");
+      const statusBadge = document.getElementById("statusBadge");
+      const targetUrl = document.getElementById("targetUrl");
+      const jobId = document.getElementById("jobId");
+      const scanningIndicator = document.getElementById("scanningIndicator");
+      const resultsBody = document.getElementById("resultsBody");
+      const vulnCount = document.getElementById("vulnCount");
+      const noResults = document.getElementById("noResults");
+      const vulnerabilitiesContainer = document.getElementById(
+        "vulnerabilitiesContainer"
+      );
+
+      scanForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+
+        const formData = {
+          url: document.getElementById("url").value,
+          max_threads: parseInt(document.getElementById("max_threads").value),
+          delay: parseInt(document.getElementById("delay").value),
+          cookie: document.getElementById("cookie").value,
+        };
+
+        startBtn.disabled = true;
+        startBtn.textContent = "Starting...";
+
+        try {
+          const response = await fetch("/scan", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(formData),
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            currentJobId = data.job_id;
+            showStatus(formData.url, currentJobId);
+            startPolling();
+          } else {
+            alert("Error: " + (data.error || "Failed to start scan"));
+            startBtn.disabled = false;
+            startBtn.textContent = "🚀 Start Scan";
+          }
+        } catch (error) {
+          alert("Error: " + error.message);
+          startBtn.disabled = false;
+          startBtn.textContent = "🚀 Start Scan";
+        }
+      });
+
+      function showStatus(url, id) {
+        statusSection.classList.add("active");
+        resultsSection.classList.remove("active");
+        targetUrl.textContent = url;
+        jobId.textContent = id;
+        statusBadge.textContent = "Queued";
+        statusBadge.className = "status-badge status-queued";
+        scanningIndicator.style.display = "block";
+      }
+
+      async function pollStatus() {
+        if (!currentJobId) return;
+
+        try {
+          const response = await fetch(`/scan/${currentJobId}`);
+          const data = await response.json();
+
+          if (response.ok) {
+            updateStatus(data);
+
+            if (data.status === "finished") {
+              stopPolling();
+              await loadResults();
+            } else if (data.status === "error") {
+              stopPolling();
+              showError(data.error || "Scan failed", data.stderr);
+            }
+          }
+        } catch (error) {
+          console.error("Polling error:", error);
+        }
+      }
+
+      function updateStatus(data) {
+        const status = data.status;
+        statusBadge.textContent = status.toUpperCase();
+        statusBadge.className = `status-badge status-${status}`;
+
+        if (status === "finished" || status === "error") {
+          scanningIndicator.style.display = "none";
+        }
+      }
+
+      function startPolling() {
+        pollStatus(); // Immediate first poll
+        pollInterval = setInterval(pollStatus, 3000); // Then every 3 seconds
+      }
+
+      function stopPolling() {
+        if (pollInterval) {
+          clearInterval(pollInterval);
+          pollInterval = null;
+        }
+        startBtn.disabled = false;
+        startBtn.textContent = "🚀 Start Scan";
+      }
+
+      async function loadResults() {
+        try {
+          const response = await fetch(`/scan/${currentJobId}/download`);
+          const data = await response.json();
+
+          displayResults(data);
+        } catch (error) {
+          console.error("Error loading results:", error);
+          showError("Failed to load results");
+        }
+      }
+
+      function displayResults(data) {
+        resultsSection.classList.add("active");
+        resultsBody.innerHTML = "";
+
+        let totalVulns = 0;
+
+        if (data.vulnerabilities) {
+          for (const [vulnType, vulnList] of Object.entries(
+            data.vulnerabilities
+          )) {
+            vulnList.forEach((vuln) => {
+              totalVulns++;
+
+              const row = document.createElement("tr");
+
+              const severity = (vuln.level || "info").toLowerCase();
+              const severityClass = `severity severity-${severity}`;
+
+              row.innerHTML = `
+                            <td><strong>${escapeHtml(vulnType)}</strong></td>
+                            <td><span class="${severityClass}">${escapeHtml(
+                vuln.level || "INFO"
+              )}</span></td>
+                            <td><a href="${escapeHtml(
+                              vuln.url || ""
+                            )}" target="_blank">${escapeHtml(
+                truncate(vuln.url || "-", 50)
+              )}</a></td>
+                            <td>${escapeHtml(vuln.parameter || "-")}</td>
+                            <td>${escapeHtml(
+                              truncate(
+                                vuln.info || vuln.curl_command || "-",
+                                100
+                              )
+                            )}</td>
+                        `;
+
+              resultsBody.appendChild(row);
+            });
+          }
+        }
+
+        vulnCount.textContent = totalVulns;
+
+        if (totalVulns === 0) {
+          vulnerabilitiesContainer.style.display = "none";
+          noResults.style.display = "block";
+        } else {
+          vulnerabilitiesContainer.style.display = "block";
+          noResults.style.display = "none";
+        }
+      }
+
+      function downloadResults() {
+        if (currentJobId) {
+          window.location.href = `/scan/${currentJobId}/download`;
+        }
+      }
+
+      function showError(message, stderr) {
+        resultsSection.classList.add("active");
+        let errorHtml = `
+                <tr>
+                    <td colspan="5" style="text-align: center; color: #721c24;">
+                        <strong>Error:</strong> ${escapeHtml(message)}
+                    </td>
+                </tr>
+            `;
+
+        if (stderr) {
+          errorHtml += `
+                <tr>
+                    <td colspan="5" style="background: #f8f9fa;">
+                        <strong>Wapiti Output:</strong><br>
+                        <pre style="margin-top: 10px; padding: 10px; background: #fff; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;">${escapeHtml(
+                          stderr
+                        )}</pre>
+                    </td>
+                </tr>
+            `;
+        }
+
+        resultsBody.innerHTML = errorHtml;
+      }
+
+      function escapeHtml(text) {
+        const div = document.createElement("div");
+        div.textContent = text;
+        return div.innerHTML;
+      }
+
+      function truncate(str, maxLen) {
+        if (str.length <= maxLen) return str;
+        return str.substring(0, maxLen) + "...";
+      }
+    </script>
+  </body>
+</html>
