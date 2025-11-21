@@ -20,8 +20,8 @@ import os
 import subprocess
 import re
 
-# Import Wapiti integration module
-import wapiti_integration
+# Import real vulnerability scanner module
+import real_vuln_scanner
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'vulnscan-secret-key-change-in-production'
@@ -713,10 +713,10 @@ def get_scan_config():
     }), 200
 
 @app.route('/scan', methods=['POST'])
-def start_wapiti_scan():
+def start_vulnerability_scan():
     """
-    Start a new Wapiti scan
-    POST body: { "url": "<url>", "max_threads": int (opt), "delay": int (opt), "cookie": string (opt) }
+    Start a new vulnerability scan
+    POST body: { "url": "<url>" }
     Returns: { "job_id": "<uuid>" } with status 202
     """
     data = request.get_json()
@@ -724,47 +724,267 @@ def start_wapiti_scan():
     if not data:
         return jsonify({"error": "Request body must be JSON"}), 400
     
-    result, status_code = wapiti_integration.create_scan_job(data)
+    target_url = data.get('url')
+    if not target_url:
+        return jsonify({"error": "URL is required"}), 400
     
-    if status_code == 202:
-        return jsonify({"job_id": result}), 202
-    else:
-        return jsonify({"error": result}), status_code
+    try:
+        # Get current user ID (default to 1 for now, should be from session)
+        user_id = current_user.id if current_user.is_authenticated else 1
+        job_id = real_vuln_scanner.create_scan_job(target_url, user_id)
+        return jsonify({"job_id": job_id}), 202
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
 
 @app.route('/scan/<job_id>', methods=['GET'])
-def get_wapiti_scan_status(job_id):
+def get_scan_status(job_id):
     """
     Get scan status by job ID
-    Returns: { "status": "queued|running|finished|error", "target": "...", ... }
+    Returns: { "status": "queued|running|finished|error", "target": "...", "progress": 0-100, ... }
     """
-    result, status_code = wapiti_integration.get_job_status(job_id)
+    job_status = real_vuln_scanner.get_job_status(job_id)
     
-    if status_code == 200:
-        return jsonify(result), 200
+    if job_status:
+        return jsonify(job_status), 200
     else:
         return jsonify({"error": "Job not found"}), 404
 
-@app.route('/scan/<job_id>/download', methods=['GET'])
-def download_wapiti_scan_result(job_id):
+@app.route('/scan/<job_id>/alerts', methods=['GET'])
+def get_scan_alerts(job_id):
     """
-    Download the raw Wapiti JSON result file
-    Returns: JSON file as attachment once scan is finished
+    Get vulnerability alerts for completed scan
+    Returns: { "alerts": [...] } once scan is finished
     """
-    result_path, status_code = wapiti_integration.get_job_result_file(job_id)
+    alerts_data = real_vuln_scanner.get_job_alerts(job_id)
     
-    if status_code == 200:
-        return send_file(
-            result_path,
-            as_attachment=True,
-            download_name=f"wapiti_scan_{job_id}.json",
-            mimetype="application/json"
-        )
-    elif status_code == 400:
-        return jsonify({"error": "Scan not finished yet"}), 400
-    else:
-        return jsonify({"error": "Result file not found"}), 404
+    if not alerts_data:
+        return jsonify({"error": "Job not found"}), 404
+    
+    if 'error' in alerts_data:
+        return jsonify(alerts_data), 400
+    
+    return jsonify(alerts_data), 200
 
-# ========== END WAPITI INTEGRATION ==========
+# ========== REPORT ENDPOINTS ==========
+
+@app.route('/api/reports', methods=['GET'])
+@login_required
+def get_user_reports():
+    """Get all scan reports for the current user"""
+    try:
+        conn = sqlite3.connect('vulnscan.db')
+        c = conn.cursor()
+        
+        c.execute('''
+            SELECT id, target_url, scan_type, status, started_at, completed_at,
+                   total_vulnerabilities, critical_count, high_count, medium_count, low_count
+            FROM scans 
+            WHERE user_id = ? 
+            ORDER BY completed_at DESC
+        ''', (current_user.id,))
+        
+        scans = []
+        for row in c.fetchall():
+            scans.append({
+                'id': row[0],
+                'target_url': row[1],
+                'scan_type': row[2],
+                'status': row[3],
+                'started_at': row[4],
+                'completed_at': row[5],
+                'total_vulnerabilities': row[6],
+                'critical_count': row[7],
+                'high_count': row[8],
+                'medium_count': row[9],
+                'low_count': row[10]
+            })
+        
+        conn.close()
+        return jsonify({'reports': scans}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/reports/<scan_id>', methods=['GET'])
+@login_required
+def get_scan_report_details(scan_id):
+    """Get detailed report for a specific scan including vulnerabilities"""
+    try:
+        conn = sqlite3.connect('vulnscan.db')
+        c = conn.cursor()
+        
+        # Get scan details
+        c.execute('''
+            SELECT id, target_url, scan_type, status, started_at, completed_at,
+                   total_vulnerabilities, critical_count, high_count, medium_count, low_count
+            FROM scans 
+            WHERE id = ? AND user_id = ?
+        ''', (scan_id, current_user.id))
+        
+        scan_row = c.fetchone()
+        if not scan_row:
+            return jsonify({'error': 'Scan not found'}), 404
+        
+        scan_details = {
+            'id': scan_row[0],
+            'target_url': scan_row[1],
+            'scan_type': scan_row[2],
+            'status': scan_row[3],
+            'started_at': scan_row[4],
+            'completed_at': scan_row[5],
+            'total_vulnerabilities': scan_row[6],
+            'critical_count': scan_row[7],
+            'high_count': scan_row[8],
+            'medium_count': scan_row[9],
+            'low_count': scan_row[10]
+        }
+        
+        # Get vulnerabilities
+        c.execute('''
+            SELECT vuln_type, severity, url, description, recommendation, detected_at
+            FROM vulnerabilities
+            WHERE scan_id = ?
+            ORDER BY 
+                CASE severity 
+                    WHEN 'Critical' THEN 1
+                    WHEN 'High' THEN 2  
+                    WHEN 'Medium' THEN 3
+                    WHEN 'Low' THEN 4
+                    ELSE 5
+                END
+        ''', (scan_id,))
+        
+        vulnerabilities = []
+        for vuln_row in c.fetchall():
+            vulnerabilities.append({
+                'type': vuln_row[0],
+                'severity': vuln_row[1],
+                'url': vuln_row[2],
+                'description': vuln_row[3],
+                'recommendation': vuln_row[4],
+                'detected_at': vuln_row[5]
+            })
+        
+        scan_details['vulnerabilities'] = vulnerabilities
+        conn.close()
+        
+        return jsonify({'report': scan_details}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/reports/<scan_id>/pdf', methods=['GET'])
+@login_required
+def download_scan_report_pdf(scan_id):
+    """Generate and download PDF report for a scan"""
+    try:
+        conn = sqlite3.connect('vulnscan.db')
+        c = conn.cursor()
+        
+        # Get scan and vulnerabilities data
+        c.execute('''
+            SELECT target_url, scan_type, completed_at, total_vulnerabilities,
+                   critical_count, high_count, medium_count, low_count
+            FROM scans 
+            WHERE id = ? AND user_id = ?
+        ''', (scan_id, current_user.id))
+        
+        scan_data = c.fetchone()
+        if not scan_data:
+            return jsonify({'error': 'Scan not found'}), 404
+            
+        c.execute('''
+            SELECT vuln_type, severity, url, description, recommendation
+            FROM vulnerabilities
+            WHERE scan_id = ?
+            ORDER BY 
+                CASE severity 
+                    WHEN 'Critical' THEN 1
+                    WHEN 'High' THEN 2  
+                    WHEN 'Medium' THEN 3
+                    WHEN 'Low' THEN 4
+                    ELSE 5
+                END
+        ''', (scan_id,))
+        
+        vulnerabilities = c.fetchall()
+        conn.close()
+        
+        # Generate PDF report
+        pdf_path = generate_scan_pdf_report(scan_id, scan_data, vulnerabilities)
+        
+        return send_file(
+            pdf_path,
+            as_attachment=True,
+            download_name=f'vuln_scan_report_{scan_id}.pdf',
+            mimetype='application/pdf'
+        )
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+def generate_scan_pdf_report(scan_id, scan_data, vulnerabilities):
+    """Generate PDF report for scan results"""
+    from fpdf import FPDF
+    import os
+    
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font('Arial', 'B', 16)
+    
+    # Title
+    pdf.cell(0, 10, 'Vulnerability Scan Report', 0, 1, 'C')
+    pdf.ln(10)
+    
+    # Scan summary
+    pdf.set_font('Arial', 'B', 12)
+    pdf.cell(0, 10, 'Scan Summary', 0, 1)
+    pdf.set_font('Arial', '', 10)
+    pdf.cell(0, 8, f'Target URL: {scan_data[0]}', 0, 1)
+    pdf.cell(0, 8, f'Scan Type: {scan_data[1]}', 0, 1)
+    pdf.cell(0, 8, f'Completed: {scan_data[2]}', 0, 1)
+    pdf.cell(0, 8, f'Total Vulnerabilities: {scan_data[3]}', 0, 1)
+    pdf.ln(5)
+    
+    # Severity breakdown
+    pdf.set_font('Arial', 'B', 12)
+    pdf.cell(0, 10, 'Severity Breakdown', 0, 1)
+    pdf.set_font('Arial', '', 10)
+    pdf.cell(0, 8, f'Critical: {scan_data[4]}', 0, 1)
+    pdf.cell(0, 8, f'High: {scan_data[5]}', 0, 1)
+    pdf.cell(0, 8, f'Medium: {scan_data[6]}', 0, 1)
+    pdf.cell(0, 8, f'Low: {scan_data[7]}', 0, 1)
+    pdf.ln(10)
+    
+    # Vulnerabilities details
+    if vulnerabilities:
+        pdf.set_font('Arial', 'B', 12)
+        pdf.cell(0, 10, 'Vulnerability Details', 0, 1)
+        
+        for i, vuln in enumerate(vulnerabilities, 1):
+            pdf.set_font('Arial', 'B', 10)
+            pdf.cell(0, 8, f'{i}. {vuln[0]} ({vuln[1]})', 0, 1)
+            pdf.set_font('Arial', '', 9)
+            pdf.cell(0, 6, f'URL: {vuln[2]}', 0, 1)
+            
+            # Description with text wrapping
+            if vuln[3]:
+                description = vuln[3][:200] + '...' if len(vuln[3]) > 200 else vuln[3]
+                pdf.multi_cell(0, 5, f'Description: {description}')
+            
+            pdf.ln(3)
+    
+    # Save PDF
+    reports_dir = 'reports'
+    if not os.path.exists(reports_dir):
+        os.makedirs(reports_dir)
+    
+    pdf_path = os.path.join(reports_dir, f'scan_report_{scan_id}.pdf')
+    pdf.output(pdf_path)
+    
+    return pdf_path
+
+# ========== END REPORT ENDPOINTS ==========
 
 if __name__ == '__main__':
     socketio.run(app, debug=True, port=5000)

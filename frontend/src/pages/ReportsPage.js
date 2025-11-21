@@ -24,8 +24,8 @@ function ReportsPage({ user, setUser }) {
 
   const fetchScans = async () => {
     try {
-      const response = await axios.get("/api/scans");
-      setScans(response.data);
+      const response = await axios.get("/api/reports");
+      setScans(response.data.reports || []);
       setLoading(false);
     } catch (error) {
       toast.error("Failed to load scan reports");
@@ -45,8 +45,8 @@ function ReportsPage({ user, setUser }) {
 
   const handleViewDetails = async (scanId) => {
     try {
-      const response = await axios.get(`/api/scans/${scanId}`);
-      setSelectedScan(response.data);
+      const response = await axios.get(`/api/reports/${scanId}`);
+      setSelectedScan(response.data.report);
       setShowDetails(true);
     } catch (error) {
       toast.error("Failed to load scan details");
@@ -55,14 +55,14 @@ function ReportsPage({ user, setUser }) {
 
   const handleDownloadPDF = async (scanId) => {
     try {
-      const response = await axios.get(`/api/scans/${scanId}/report/pdf`, {
+      const response = await axios.get(`/api/reports/${scanId}/pdf`, {
         responseType: "blob",
       });
 
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `vulnscan_report_${scanId}.pdf`);
+      link.setAttribute("download", `vuln_scan_report_${scanId}.pdf`);
       document.body.appendChild(link);
       link.click();
       link.remove();

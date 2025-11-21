@@ -73,27 +73,72 @@ function ScanPage({ user, setUser }) {
       return;
     }
 
-    // Validate URL format
-    const urlPattern =
-      /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?$/;
-    if (!urlPattern.test(scanData.url)) {
-      toast.error("Please enter a valid URL");
+    // Validate URL format (localhost/127.0.0.1 only for security)
+    const localhostPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/;
+    if (!localhostPattern.test(scanData.url)) {
+      toast.error("Only localhost and 127.0.0.1 URLs are allowed for security scanning");
       return;
     }
 
     try {
       setScanning(true);
       setScanProgress(0);
-      setScanMessage("Initializing scan...");
+      setScanMessage("Initializing vulnerability scan...");
       setVulnerabilities([]);
 
-      const response = await axios.post("/api/scans/start", scanData);
-      setCurrentScanId(response.data.scan_id);
-      toast.success("Scan started successfully!");
+      // Start vulnerability scan
+      const response = await axios.post("/scan", { url: scanData.url });
+      const jobId = response.data.job_id;
+      setCurrentScanId(jobId);
+      toast.success("Vulnerability scan started successfully!");
+
+      // Start polling for status
+      startStatusPolling(jobId);
     } catch (error) {
-      toast.error(error.response?.data?.error || "Failed to start scan");
+      toast.error(error.response?.data?.error || "Failed to start ZAP scan");
       setScanning(false);
     }
+  };
+
+  const startStatusPolling = (jobId) => {
+    const pollInterval = setInterval(async () => {
+      try {
+        const response = await axios.get(`/scan/${jobId}`);
+        const status = response.data;
+
+        setScanProgress(status.progress || 0);
+        setScanMessage(`Status: ${status.status} - Progress: ${status.progress}%`);
+
+        if (status.status === 'finished') {
+          clearInterval(pollInterval);
+          setScanning(false);
+          toast.success("Scan completed!");
+          
+          // Load alerts
+          const alertsResponse = await axios.get(`/scan/${jobId}/alerts`);
+          const alerts = alertsResponse.data.alerts || [];
+          
+          // Convert alerts to vulnerability format
+          const vulns = alerts.map(alert => ({
+            type: alert.name || alert.alert,
+            severity: alert.risk || 'Low',
+            url: alert.url,
+            description: alert.description,
+            solution: alert.solution,
+            parameter: alert.param || alert.parameter
+          }));
+          
+          setVulnerabilities(vulns);
+          
+        } else if (status.status === 'error') {
+          clearInterval(pollInterval);
+          setScanning(false);
+          toast.error(status.error || "Scan failed");
+        }
+      } catch (error) {
+        console.error("Polling error:", error);
+      }
+    }, 3000); // Poll every 3 seconds
   };
 
   const getSeverityColor = (severity) => {

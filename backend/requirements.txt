@@ -6,4 +6,4 @@ Werkzeug==2.3.0
 fpdf==1.7.2
 python-socketio==5.9.0
 eventlet==0.33.3
-wapiti3
+requests
